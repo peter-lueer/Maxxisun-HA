@@ -37,6 +37,10 @@ class FakeBackend:
     def __init__(self):
         self.calls = []
         self.device = dict(DEVICE)
+        self.batteries = [
+            [5222, 3864, 74, 0, 147, 52820, 643, "6.7.1"],
+            [5376, 3763, 70, 0, 183, 52860, 307, "6.7.1"],
+        ]
 
     def handle(self, cmd, body, headers):
         self.calls.append((cmd, body, headers))
@@ -57,13 +61,7 @@ class FakeBackend:
         if cmd == "DATA" and body["requestType"] == "live":
             return {"error": 0, "data": [850, 400, 72.5, None, 300, 41.5]}
         if cmd == "DATA" and body["requestType"] == "liveBttr":
-            return {
-                "error": 0,
-                "data": [
-                    [5222, 3864, 74, 0, 147, 52820, 643, "6.7.1"],
-                    [5376, 3763, 70, 0, 183, 52860, 307, "6.7.1"],
-                ],
-            }
+            return {"error": 0, "data": self.batteries}
         if cmd == "DATA" and body["requestType"] == "today":
             return {"error": 0, "data": [5.2, 3.1, 1.0, 0.8, 0.5, 2.0]}
         if cmd == "UPDATE_DEVICE":
@@ -253,3 +251,68 @@ async def test_v2_fewer_requests(hass: HomeAssistant, backend):
     assert state.attributes["state_class"] == "total"
     assert state.attributes["last_reset"] is not None
     assert hass.states.get("sensor.ccu2_abc123_grid_feed_in_today").attributes["state_class"] == "total_increasing"
+
+
+async def test_battery_energy_trapezoidal(hass: HomeAssistant, backend, freezer):
+    """Charge/discharge energy per battery: trapezoidal integral of the battery power, restored on restart."""
+    from homeassistant.components.sensor import SensorExtraStoredData
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache_with_extra_data
+
+    mock_restore_cache_with_extra_data(
+        hass,
+        [
+            (
+                State("sensor.ccu2_abc123_battery_1_discharge_energy", "1.5"),
+                SensorExtraStoredData(1.5, "kWh").as_dict(),
+            )
+        ],
+    )
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "api_version": "v2",
+            "email": "a@b.de",
+            "token": "session-token",
+            "API_POLL_INTERVAL": 30,
+            "ignoreSSL": False,
+            "device_name": "ccu2-abc123",
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+
+    discharge1 = "sensor.ccu2_abc123_battery_1_discharge_energy"
+    charge2 = "sensor.ccu2_abc123_battery_2_charge_energy"
+    assert float(hass.states.get(discharge1).state) == 1.5  # restored
+    assert float(hass.states.get(charge2).state) == 0
+    state = hass.states.get(discharge1)
+    assert state.attributes["state_class"] == "total_increasing"
+    assert state.attributes["unit_of_measurement"] == "kWh"
+
+    # 30 s later: battery data is cached -> no new sample, no change
+    freezer.tick(30)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert float(hass.states.get(discharge1).state) == 1.5
+
+    # 60 s after the first sample: battery 1 discharges 253 W, battery 2 charges 400 W
+    backend.batteries = [
+        [5222, 3860, 74, 0, 253, 52820, 643, "6.7.1"],
+        [5376, 3770, 70, 400, 0, 52860, 307, "6.7.1"],
+    ]
+    freezer.tick(30)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    # trapezoid: (147 + 253) / 2 W * 60 s = 12000 J = 0.003333 kWh
+    assert float(hass.states.get(discharge1).state) == pytest.approx(1.5 + 200 * 60 / 3600 / 1000, abs=1e-6)
+    # (0 + 400) / 2 W * 60 s
+    assert float(hass.states.get(charge2).state) == pytest.approx(200 * 60 / 3600 / 1000, abs=1e-6)
+
+    # a gap of 20 minutes (e.g. outage) is not integrated
+    freezer.tick(1200)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert float(hass.states.get(charge2).state) == pytest.approx(200 * 60 / 3600 / 1000, abs=1e-6)

@@ -169,6 +169,12 @@
       },
       "v2_battery_power_total": {
         "name": "Battery Power"
+      },
+      "v2_battery_charge_energy": {
+        "name": "Battery {index} Charge Energy"
+      },
+      "v2_battery_discharge_energy": {
+        "name": "Battery {index} Discharge Energy"
       }
     },
     "number": {

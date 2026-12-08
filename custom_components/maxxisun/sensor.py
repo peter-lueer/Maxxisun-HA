@@ -1,7 +1,9 @@
 import logging
 from datetime import datetime
+from typing import Optional
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
@@ -156,6 +158,8 @@ def _async_setup_entry_v2(coordinator, async_add_entities):
     for idx in range(len(batteries)):
         for key, spec in V2_BATTERY_MAP.items():
             entities.append(V2BatterySensor(coordinator, device_id, idx, key, spec))
+        for direction in ("charge", "discharge"):
+            entities.append(V2BatteryEnergySensor(coordinator, device_id, idx, direction))
     if batteries:
         for key in ("capacity", "stored", "power"):
             entities.append(V2BatteryTotalSensor(coordinator, device_id, key))
@@ -210,6 +214,74 @@ class V2BatterySensor(_V2DeviceMixin, CoordinatorEntity, SensorEntity):
         except (TypeError, ValueError):
             return None
         return round(value, 2)
+
+
+class V2BatteryEnergySensor(_V2DeviceMixin, CoordinatorEntity, RestoreSensor):
+    """Charge / discharge energy of one battery in kWh.
+
+    Riemann sum with the trapezoidal rule over the battery power samples (like HA's
+    integral helper with method "trapezoidal"). The value survives restarts.
+    """
+
+    _attr_has_entity_name = True
+    _attr_native_unit_of_measurement = "kWh"
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_suggested_display_precision = 3
+
+    # Do not integrate over gaps (e.g. backend outage); the next sample starts a new interval.
+    MAX_GAP_SECONDS = 600
+
+    def __init__(self, coordinator, device_id, index, direction):
+        super().__init__(coordinator)
+        self._device_id = device_id
+        self._index = index
+        # liveBttr index 3 = power in (charge), 4 = power out (discharge)
+        self._pos = 3 if direction == "charge" else 4
+        self._attr_translation_key = f"v2_battery_{direction}_energy"
+        self._attr_translation_placeholders = {"index": str(index + 1)}
+        self._attr_unique_id = f"{device_id}_battery_{index + 1}_{direction}_energy"
+        self._attr_icon = "mdi:battery-arrow-up" if direction == "charge" else "mdi:battery-arrow-down"
+        self._energy_kwh = 0.0
+        self._last_power: Optional[float] = None
+        self._last_ts = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is not None and last.native_value is not None:
+            try:
+                self._energy_kwh = float(last.native_value)
+            except (TypeError, ValueError):
+                self._energy_kwh = 0.0
+        self._handle_sample()
+
+    def _handle_sample(self) -> None:
+        data = self.coordinator.data or {}
+        batteries = data.get("batteries") or []
+        ts = data.get("batteries_ts")
+        if ts is None or self._index >= len(batteries) or self._pos >= len(batteries[self._index]):
+            return
+        if ts == self._last_ts:
+            return  # no new battery sample (cached between polls)
+        try:
+            power = abs(float(batteries[self._index][self._pos] or 0))
+        except (TypeError, ValueError):
+            return
+        if self._last_ts is not None and self._last_power is not None:
+            seconds = (ts - self._last_ts).total_seconds()
+            if 0 < seconds <= self.MAX_GAP_SECONDS:
+                self._energy_kwh += (self._last_power + power) / 2 * seconds / 3600 / 1000
+        self._last_power = power
+        self._last_ts = ts
+
+    def _handle_coordinator_update(self) -> None:
+        self._handle_sample()
+        super()._handle_coordinator_update()
+
+    @property
+    def native_value(self):
+        return round(self._energy_kwh, 6)
 
 
 class V2BatteryTotalSensor(_V2DeviceMixin, CoordinatorEntity, SensorEntity):

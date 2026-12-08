@@ -45,6 +45,7 @@ Polling interval and "Ignore SSL" can be changed later under *Settings → Devic
 | Live (every poll) | PV power, house power, grid power, CCU power, state of charge, CCU temperature |
 | Today (every 60 s, kWh) | PV energy, house energy, CCU consumption / feed-in, grid consumption / feed-in – usable in the Energy dashboard |
 | Batteries (every 60 s) | per battery: capacity, stored energy, SoC, charge / discharge power, voltage, software version; totals |
+| Battery energy (kWh) | per battery: charge and discharge energy, integrated from the battery power with the trapezoidal rule (kept across restarts, usable in the Energy dashboard) |
 | Status (every 2 min) | status messages of the CCU (e.g. offline power mode) |
 | Settings | min / max SoC, offline output power, CCU output limit, power meter type, charge plan, UPS mode, automatic calibration |
 

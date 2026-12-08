@@ -47,6 +47,7 @@ class APICoordinatorV2(DataUpdateCoordinator):
         self._last_today = None
         self._last_user = None
         self._batteries: Optional[list] = None
+        self._batteries_ts = None
         self._last_batteries = None
         self._status: dict[str, Any] = {}
         self._last_status = None
@@ -115,6 +116,7 @@ class APICoordinatorV2(DataUpdateCoordinator):
             if self._last_batteries is None or now - self._last_batteries >= BATTERY_REFRESH:
                 try:
                     self._batteries = await self.api.get_batteries(self.device_name)
+                    self._batteries_ts = now
                 except MaxxiAuthError:
                     raise
                 except MaxxiApiError as err:
@@ -122,6 +124,8 @@ class APICoordinatorV2(DataUpdateCoordinator):
                 self._last_batteries = now
             if self._batteries is not None:
                 data["batteries"] = self._batteries
+                # time of the battery sample, used by the energy (integral) sensors
+                data["batteries_ts"] = self._batteries_ts
 
             # STATUS_DEVICE: {deviceName: {"texts": [{"header", "info"}], "timestamp"}} (non-fatal, cached)
             if self._last_status is None or now - self._last_status >= STATUS_REFRESH:
