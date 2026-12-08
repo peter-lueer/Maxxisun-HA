@@ -6,15 +6,31 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import API_BASE_URL, CONTROL_NUMBER_MAP, CONTROL_SELECT_MAP, CONTROL_DIAGNOSTIC_MAP
 
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+
+class AuthExpired(Exception):
+    """HTTP 401/403 from the v1 API."""
+
+
 _LOGGER = logging.getLogger(__name__)
 
 
 class APICoordinator(DataUpdateCoordinator):
     """Koordiniert API-Zugriffe: Device-Daten und Config-GET/PUT."""
 
-    def __init__(self, hass, session, token, api_poll_interval: int, ignoreSSL: bool = False):
+    def __init__(
+        self,
+        hass,
+        session,
+        token,
+        api_poll_interval: int,
+        ignoreSSL: bool = False,
+        config_entry=None,
+    ):
         self._session = session
         self._token = token
+        self._entry = config_entry
         self.config = None
         self._device_id = None
         # When ignoreSSL=True, disable certificate verification for aiohttp requests
@@ -26,12 +42,51 @@ class APICoordinator(DataUpdateCoordinator):
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=config_entry,
             name="Maxxisun API Coordinator",
             update_interval=timedelta(seconds=api_poll_interval),
         )
 
+    async def _async_relogin(self) -> bool:
+        """Get a new JWT with the stored email + CCU id (v1 login needs no code)."""
+        if self._entry is None:
+            return False
+        email = self._entry.data.get("email")
+        ccu = self._entry.data.get("ccu")
+        if not email or not ccu:
+            return False
+        try:
+            async with self._session.post(
+                f"{API_BASE_URL}/api/authentication/log-in",
+                json={"email": email, "ccu": ccu},
+                headers={"user-agent": USER_AGENT, "Accept": "application/json, text/plain, */*"},
+                ssl=self._ssl,
+            ) as resp:
+                if resp.status not in (200, 202):
+                    return False
+                token = (await resp.json()).get("jwt")
+        except (aiohttp.ClientError, TimeoutError):
+            return False
+        if not token:
+            return False
+        _LOGGER.info("Maxxisun v1 token renewed")
+        self._token = token
+        self.hass.config_entries.async_update_entry(self._entry, data={**self._entry.data, "token": token})
+        return True
+
     async def _async_update_data(self):
-        """Ruft periodisch Device-Daten und Config von der REST-API ab."""
+        """Ruft periodisch Device-Daten und Config von der REST-API ab (mit einmaliger Neuanmeldung bei 401)."""
+        try:
+            return await self._async_fetch()
+        except AuthExpired as err:
+            if await self._async_relogin():
+                try:
+                    return await self._async_fetch()
+                except AuthExpired as err2:
+                    raise UpdateFailed("Authentication failed after re-login") from err2
+            raise UpdateFailed("Authentication failed (token expired, re-login not possible)") from err
+
+    async def _async_fetch(self):
         _LOGGER.debug("Requesting data from Maxxisun API")
         headers = {
             "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
@@ -43,6 +98,8 @@ class APICoordinator(DataUpdateCoordinator):
             # Fetch device telemetry
             url_device = f"{API_BASE_URL}/api/device/last"
             async with self._session.get(url_device, headers=headers, ssl=self._ssl) as resp:
+                if resp.status in (401, 403):
+                    raise AuthExpired
                 if resp.status not in (200, 202):
                     raise UpdateFailed(f"HTTP {resp.status}")
                 data = await resp.json()

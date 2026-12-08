@@ -3,6 +3,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Maxxisun",
+        "description": "Which CCU generation do you want to connect?",
+        "menu_options": {
+          "v1": "CCUv1 (maxxisun.app, email + CCU ID)",
+          "v2": "CCUv2 (Maxxicharge app account, email code)"
+        }
+      },
+      "v1": {
         "data": {
           "email": "Email",
           "ccu": "CCU",
@@ -10,47 +18,201 @@
           "ignoreSSL": "Ignore SSL"
         },
         "description": "Enter your CCU"
+      },
+      "v2": {
+        "data": {
+          "email": "Email",
+          "API_POLL_INTERVAL": "Polling interval (s)",
+          "ignoreSSL": "Ignore SSL"
+        },
+        "description": "Email address of your Maxxicharge app account. A confirmation code will be sent to it."
+      },
+      "v2_confirm": {
+        "data": {
+          "code": "Confirmation code",
+          "clear_tokens": "Log out other sessions (only if the maximum number of logins is reached)"
+        },
+        "description": "Enter the code that was sent to {email}."
+      },
+      "v2_device": {
+        "data": {
+          "device_name": "Device"
+        },
+        "description": "Choose the device to add."
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate",
+        "description": "The CCUv2 session for {email} is no longer valid. Continue to request a new confirmation code."
       }
+    },
+    "error": {
+      "auth_failed": "Authentication failed",
+      "no_token": "No token received",
+      "cannot_connect": "Cannot connect",
+      "user_not_found": "No account found for this email",
+      "invalid_code": "Invalid confirmation code",
+      "max_logins": "Maximum number of logins reached. Enable 'Log out other sessions' and enter the code again."
+    },
+    "abort": {
+      "no_devices": "No devices found in this account",
+      "already_configured": "Device is already configured",
+      "reauth_successful": "Re-authentication successful",
+      "reauth_not_supported": "Re-authentication is only supported for CCUv2"
     }
   },
   "entity": {
     "sensor": {
-      "state_of_charge": { "name": "State of Charge" },
-      "wifi_strength": { "name": "Wi-Fi Signal" },
-      "power_out": { "name": "Power Out" },
-      "power_from_grid": { "name": "Power From Grid" },
-      "pv_power_total": { "name": "PV Power Total" },
-      "firmware_version": { "name": "Firmware Version" },
-      "converter_version": { "name": "Converter {index} Version" },
-      "battery_capacity": { "name": "Battery {index} Capacity" },
-      "battery_charging": { "name": "Battery Charging" },
-      "power_battery": { "name": "Power Battery" },
-      "battery_capacity_total": { "name": "Battery Capacity" },
-      "meter_ip": { "name": "Meter IP" }
+      "state_of_charge": {
+        "name": "State of Charge"
+      },
+      "wifi_strength": {
+        "name": "Wi-Fi Signal"
+      },
+      "power_out": {
+        "name": "Power Out"
+      },
+      "power_from_grid": {
+        "name": "Power From Grid"
+      },
+      "pv_power_total": {
+        "name": "PV Power Total"
+      },
+      "firmware_version": {
+        "name": "Firmware Version"
+      },
+      "converter_version": {
+        "name": "Converter {index} Version"
+      },
+      "battery_capacity": {
+        "name": "Battery {index} Capacity"
+      },
+      "battery_charging": {
+        "name": "Battery Charging"
+      },
+      "power_battery": {
+        "name": "Power Battery"
+      },
+      "battery_capacity_total": {
+        "name": "Battery Capacity"
+      },
+      "meter_ip": {
+        "name": "Meter IP"
+      },
+      "v2_pv_power": {
+        "name": "PV Power"
+      },
+      "v2_house_power": {
+        "name": "House Power"
+      },
+      "v2_grid_power": {
+        "name": "Grid Power"
+      },
+      "v2_ccu_power": {
+        "name": "CCU Power"
+      },
+      "v2_ccu_temperature": {
+        "name": "CCU Temperature"
+      },
+      "v2_pv_energy_today": {
+        "name": "PV Energy Today"
+      },
+      "v2_house_energy_today": {
+        "name": "House Energy Today"
+      },
+      "v2_ccu_consumption_today": {
+        "name": "CCU Consumption Today"
+      },
+      "v2_ccu_feed_today": {
+        "name": "CCU Feed Today"
+      },
+      "v2_grid_consumption_today": {
+        "name": "Grid Consumption Today"
+      },
+      "v2_grid_feed_today": {
+        "name": "Grid Feed-in Today"
+      },
+      "v2_inverter_variant": {
+        "name": "Inverter Variant"
+      },
+      "v2_r2p_license": {
+        "name": "R2P License"
+      },
+      "v2_status": {
+        "name": "Status"
+      },
+      "v2_battery_capacity": {
+        "name": "Battery {index} Capacity"
+      },
+      "v2_battery_stored": {
+        "name": "Battery {index} Stored Energy"
+      },
+      "v2_battery_soc": {
+        "name": "Battery {index} SoC"
+      },
+      "v2_battery_power_in": {
+        "name": "Battery {index} Charge Power"
+      },
+      "v2_battery_power_out": {
+        "name": "Battery {index} Discharge Power"
+      },
+      "v2_battery_voltage": {
+        "name": "Battery {index} Voltage"
+      },
+      "v2_battery_sw_version": {
+        "name": "Battery {index} Software Version"
+      },
+      "v2_battery_capacity_total": {
+        "name": "Battery Capacity Total"
+      },
+      "v2_battery_stored_total": {
+        "name": "Battery Stored Energy Total"
+      },
+      "v2_battery_power_total": {
+        "name": "Battery Power"
+      }
     },
     "number": {
-      "number_of_batteries": { "name": "Number of batteries" },
-      "min_soc": { "name": "Minimum SoC" },
-      "max_soc": { "name": "Maximum SoC" },
-      "max_output_power": { "name": "Micro-inverter max power" },
-      "base_load": { "name": "Base load offset" },
-      "threshold": { "name": "Reaction tolerance" },
-      "offline_output": { "name": "Offline output power" }
+      "number_of_batteries": {
+        "name": "Number of batteries"
+      },
+      "min_soc": {
+        "name": "Minimum SoC"
+      },
+      "max_soc": {
+        "name": "Maximum SoC"
+      },
+      "max_output_power": {
+        "name": "Micro-inverter max power"
+      },
+      "base_load": {
+        "name": "Base load offset"
+      },
+      "threshold": {
+        "name": "Reaction tolerance"
+      },
+      "offline_output": {
+        "name": "Offline output power"
+      },
+      "v2_limit_ccu_power_out": {
+        "name": "CCU output power limit"
+      }
     },
     "select": {
       "power_meter": {
         "name": "Power meter type",
-        "options": {
+        "state": {
           "none": "None",
           "poweropti": "PowerOpti",
           "ecotracker": "EcoTracker",
           "shelly_3em": "Shelly 3EM",
-          "shelly_3em_pro": "Shelly 3EM Pro"
+          "shelly_3em_pro": "Shelly 3EM Pro",
+          "iometer": "IOmeter",
+          "shelly_3em_pro_3ct63": "Shelly Pro 3EM 3CT 63"
         }
       },
       "ccu_speed": {
         "name": "CCU speed",
-        "options": {
+        "state": {
           "slow": "Slow",
           "normal": "Normal",
           "fast": "Fast"
@@ -58,9 +220,37 @@
       },
       "dc_algorithm": {
         "name": "DC/DC algorithm",
-        "options": {
+        "state": {
           "basic": "Basic",
           "forced": "Forced"
+        }
+      },
+      "v2_charge_plan": {
+        "name": "Charge plan",
+        "state": {
+          "none": "None",
+          "time": "Time plan",
+          "price": "Price plan"
+        }
+      }
+    },
+    "switch": {
+      "v2_ups_mode": {
+        "name": "UPS mode"
+      },
+      "v2_auto_calibration": {
+        "name": "Automatic calibration"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "Polling interval and SSL handling. The integration is reloaded after saving.",
+        "data": {
+          "API_POLL_INTERVAL": "Polling interval (s)",
+          "ignoreSSL": "Ignore SSL"
         }
       }
     }

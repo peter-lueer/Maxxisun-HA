@@ -18,9 +18,38 @@ A custom integration for [Maxxisun-CCUs]. This implementation focuses on reading
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=peter-lueer&repository=Maxxisun-HA)
 
-4. Configure with your E-Mail & CCU
+3. Add the integration and choose your CCU generation
 
 [![Set up a new integration in Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=maxxisun)
+
+### CCUv1
+Enter the e-mail address and the CCU ID of your Maxxisun account. An expired token is renewed automatically.
+
+### CCUv2
+1. Enter the e-mail address of your Maxxicharge app account.
+2. The backend sends a confirmation code to that address. Enter it in Home Assistant.
+   If the maximum number of logins is reached, enable "Log out other sessions" (this also logs out the app).
+3. If the account has several CCUv2 devices, choose one. Each device can only be added once.
+
+When the CCUv2 session expires, Home Assistant asks you to re-authenticate (a new code is sent by e-mail).
+
+### Options
+Polling interval and "Ignore SSL" can be changed later under *Settings → Devices & services → Maxxisun → Configure*.
+
+---
+
+## 📊 Entities (CCUv2)
+
+| Type | Entities |
+|---|---|
+| Live (every poll) | PV power, house power, grid power, CCU power, state of charge, CCU temperature |
+| Today (every 60 s, kWh) | PV energy, house energy, CCU consumption / feed-in, grid consumption / feed-in – usable in the Energy dashboard |
+| Batteries (every 60 s) | per battery: capacity, stored energy, SoC, charge / discharge power, voltage, software version; totals |
+| Status (every 2 min) | status messages of the CCU (e.g. offline power mode) |
+| Settings | min / max SoC, offline output power, CCU output limit, power meter type, charge plan, UPS mode, automatic calibration |
+
+Device settings are refreshed every 5 minutes and immediately after a change.
+Details about the CCUv2 backend API: [docs/CCUv2-API.md](docs/CCUv2-API.md).
 
 
 ---

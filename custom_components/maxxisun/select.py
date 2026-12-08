@@ -5,11 +5,10 @@ import aiohttp
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONTROL_SELECT_MAP, DOMAIN
+from .const import API_VERSION_V2, CONF_API_VERSION, CONTROL_SELECT_MAP, DOMAIN, V2_CONTROL_SELECT_MAP
 from .coordinator import APICoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -18,25 +17,26 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities):
     """Set up select entities using the shared APICoordinator."""
     data = hass.data[DOMAIN][entry.entry_id]
-    session = async_get_clientsession(hass)
-    api_interval = int(data.get("API_POLL_INTERVAL"))
-
-    coordinator: Optional[APICoordinator] = data.get("coordinator")
-    if not coordinator:
-        coordinator = APICoordinator(
-            hass=hass,
-            session=session,
-            token=data["token"],
-            api_poll_interval=api_interval,
-            ignoreSSL=data["ignoreSSL"],
+    if data.get(CONF_API_VERSION) == API_VERSION_V2:
+        coordinator_v2 = data["coordinator"]
+        async_add_entities(
+            [
+                DeviceConfigSelect(
+                    coordinator=coordinator_v2,
+                    translation_key=translation_key,
+                    field=field,
+                    device_id=coordinator_v2.device_name,
+                    icon=icon,
+                    read_only=not bool(is_writable),
+                    options=options,
+                )
+                for field, (translation_key, _unit, icon, is_writable, options) in V2_CONTROL_SELECT_MAP.items()
+            ]
         )
-        hass.data[DOMAIN][entry.entry_id]["coordinator"] = coordinator
+        return
 
-    # Ensure we have initial data/config to populate current_option
-    try:
-        await coordinator.async_config_entry_first_refresh()
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("Initial load failed: %s", err)
+    # coordinator is created and refreshed in __init__.async_setup_entry
+    coordinator: APICoordinator = data["coordinator"]
 
     device_id = coordinator.data.get("deviceId", "unknown") if coordinator.data else "unknown"
 
@@ -54,7 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             )
         )
 
-    async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class DeviceConfigSelect(CoordinatorEntity, SelectEntity):
@@ -82,18 +82,19 @@ class DeviceConfigSelect(CoordinatorEntity, SelectEntity):
         self._device_id = device_id
         self._read_only = read_only
 
-        # Map display label <-> stored value
-        self._value_by_label: dict[str, int] = {}
-        self._label_by_value: dict[int, str] = {}
+        # Map display label <-> stored value (int values, or strings e.g. CCUv2 chargePlan)
+        self._value_by_label: dict[str, int | str] = {}
+        self._label_by_value: dict[int | str, str] = {}
         for item in options or []:
             label = str(item.get("Key"))
             value = item.get("Value")
-            try:
-                value_int = int(value)
-            except (TypeError, ValueError):
-                continue
-            self._value_by_label[label] = value_int
-            self._label_by_value[value_int] = label
+            if not isinstance(value, str):
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    continue
+            self._value_by_label[label] = value
+            self._label_by_value[value] = label
 
         self._attr_options = list(self._value_by_label.keys())
 
@@ -115,6 +116,8 @@ class DeviceConfigSelect(CoordinatorEntity, SelectEntity):
         raw_value = cfg.get(self._field) if isinstance(cfg, dict) else None
         if raw_value is None:
             return None
+        if isinstance(raw_value, str) and raw_value in self._label_by_value:
+            return self._label_by_value[raw_value]
         try:
             value_int = int(raw_value)
         except (TypeError, ValueError):

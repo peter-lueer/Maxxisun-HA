@@ -1,42 +1,62 @@
 import pytest
-
 from homeassistant.core import HomeAssistant
-
-from custom_components.maxxisun.const import DOMAIN
-from custom_components.maxxisun.__init__ import async_setup_entry
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.maxxisun.const import API_BASE_URL, DOMAIN
 
-@pytest.mark.asyncio
-async def test_async_setup_entry_initializes_data(hass: HomeAssistant, monkeypatch):
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+async def test_setup_entry_v1(hass: HomeAssistant, aioclient_mock):
+    """A v1 entry (without api_version) sets up sensor, number and select entities."""
+    aioclient_mock.get(
+        f"{API_BASE_URL}/api/device/last",
+        json={"deviceId": "maxxi-1", "SOC": 50, "Pccu": 100, "PV_power_total": 200, "batteriesInfo": []},
+    )
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/config", json={"minSOC": 10, "powerMeter": 8})
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={
-            "email": "user@example.com",
-            "ccu": "CCU-1",
-            "token": "test-token",
-            "API_POLL_INTERVAL": 30,
-        },
+        data={"email": "user@example.com", "ccu": "CCU-1", "token": "test-token", "API_POLL_INTERVAL": 30},
     )
     entry.add_to_hass(hass)
 
-    async def fake_forward_entry_setups(_entry, platforms):
-        # Stub out platform forwarding during unit test
-        assert platforms == ["sensor"]
-        return None
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
 
-    monkeypatch.setattr(
-        hass.config_entries,
-        "async_forward_entry_setups",
-        fake_forward_entry_setups,
-        raising=True,
-    )
-
-    result = await async_setup_entry(hass, entry)
-    assert result is True
-
-    assert DOMAIN in hass.data
-    assert entry.entry_id in hass.data[DOMAIN]
     data = hass.data[DOMAIN][entry.entry_id]
     assert data["token"] == "test-token"
     assert data["API_POLL_INTERVAL"] == 30
+    assert hass.states.get("sensor.maxxi_1_state_of_charge").state == "50"
+    assert hass.states.get("number.maxxi_1_minimum_soc").state == "10"
+    assert hass.states.get("select.maxxi_1_power_meter_type").state == "shelly_3em"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_v1_relogin_on_401(hass: HomeAssistant, aioclient_mock):
+    """An expired v1 JWT is renewed with the stored email + CCU id."""
+    calls = {"n": 0}
+    from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
+
+    async def last(method, url, data):
+        calls["n"] += 1
+        auth = aioclient_mock.mock_calls[-1][3]["Authorization"]
+        if auth != "Bearer new-token":
+            return AiohttpClientMockResponse(method, url, status=401)
+        return AiohttpClientMockResponse(method, url, json={"deviceId": "maxxi-1", "SOC": 60})
+
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/last", side_effect=last)
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/config", json={})
+    aioclient_mock.post(f"{API_BASE_URL}/api/authentication/log-in", json={"jwt": "new-token"})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"email": "a@b.de", "ccu": "maxxi-1", "token": "old", "API_POLL_INTERVAL": 30, "ignoreSSL": False},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.data["token"] == "new-token"
+    assert hass.states.get("sensor.maxxi_1_state_of_charge").state == "60"

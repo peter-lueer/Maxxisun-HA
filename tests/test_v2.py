@@ -1,0 +1,255 @@
+"""Tests for the CCUv2 (command API) support, backend mocked."""
+
+import json
+
+import pytest
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.maxxisun.const import API_V2_BASE_URL, API_V2_KEY, DOMAIN
+
+DEVICE = {
+    "name": "ccu2-abc123",
+    "type": 2,
+    "firmwareVersion": "2.16.0",
+    "smartMeterType": 9,
+    "smartMeterIP": "192.168.0.12",
+    "limitBatteryDischarge": 10,
+    "limitBatteryCharge": 95,
+    "offlinePowerOutput": 300,
+    "limitCCUPowerOut": 100,
+    "upsMode": False,
+    "autoCal": True,
+    "chargePlan": "none",
+    "r2pLic": "none",
+    "inverterVariant": "X",
+}
+
+
+V1_DEVICE = {"name": "maxxi-3ecbf0-816", "type": 1, "firmwareVersion": 0.48}
+
+
+class FakeBackend:
+    """Dispatch on the `cmd` header like the real backend."""
+
+    def __init__(self):
+        self.calls = []
+        self.device = dict(DEVICE)
+
+    def handle(self, cmd, body, headers):
+        self.calls.append((cmd, body, headers))
+        assert headers["api"] == API_V2_KEY
+        if cmd == "LOGIN":
+            if headers["token"] != "":
+                return {"error": 2}
+            return {"error": 0, "token": "session-token"}
+        if cmd == "CONFIRM":
+            assert headers["token"] == "session-token"
+            if body["code"] != "123456":
+                return {"error": 8}
+            # real backend: no new token on CONFIRM, the LOGIN token becomes the session token
+            return {"error": 0, "confirmed": True, "user": {"devices": [self.device, V1_DEVICE]}}
+        assert headers["token"] in ("session-token", "rotated-token")
+        if cmd == "GET_USER":
+            return {"error": 0, "token": "rotated-token", "user": {"devices": [self.device]}}
+        if cmd == "DATA" and body["requestType"] == "live":
+            return {"error": 0, "data": [850, 400, 72.5, None, 300, 41.5]}
+        if cmd == "DATA" and body["requestType"] == "liveBttr":
+            return {
+                "error": 0,
+                "data": [
+                    [5222, 3864, 74, 0, 147, 52820, 643, "6.7.1"],
+                    [5376, 3763, 70, 0, 183, 52860, 307, "6.7.1"],
+                ],
+            }
+        if cmd == "DATA" and body["requestType"] == "today":
+            return {"error": 0, "data": [5.2, 3.1, 1.0, 0.8, 0.5, 2.0]}
+        if cmd == "UPDATE_DEVICE":
+            self.device = dict(body)
+            return {"error": 0, "user": {"devices": [self.device]}}
+        if cmd == "STATUS_DEVICE":
+            return {
+                "error": 0,
+                "data": {
+                    body["name"]: {
+                        "texts": [{"header": "Offline Leistungsmodus", "info": "..."}],
+                        "timestamp": 1796670944153,
+                    }
+                },
+            }
+        return {"error": 1}
+
+
+@pytest.fixture
+def backend(aioclient_mock):
+    fb = FakeBackend()
+
+    from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
+
+    async def side_effect(method, url, data=None):
+        # the mock records (method, url, data, headers) right before calling the side effect
+        headers = aioclient_mock.mock_calls[-1][3]
+        body = json.loads(data) if data else {}
+        result = fb.handle(headers["cmd"], body, headers)
+        return AiohttpClientMockResponse(method, url, json=result)
+
+    aioclient_mock.post(API_V2_BASE_URL, side_effect=side_effect)
+    return fb
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+async def test_config_flow_v2(hass: HomeAssistant, backend):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    assert result["type"] == FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "v2"})
+    assert result["step_id"] == "v2"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "API_POLL_INTERVAL": 30, "ignoreSSL": False}
+    )
+    assert result["step_id"] == "v2_confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"code": "000", "clear_tokens": False})
+    assert result["errors"] == {"base": "invalid_code"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "123456", "clear_tokens": False}
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"]["token"] == "session-token"
+    assert result["data"]["device_name"] == "ccu2-abc123"
+    assert result["data"]["api_version"] == "v2"
+    login = backend.calls[0]
+    assert login[0] == "LOGIN" and login[1] == {"email": "a@b.de", "lpv": 2}
+
+
+async def test_setup_and_write_v2(hass: HomeAssistant, backend):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "api_version": "v2",
+            "email": "a@b.de",
+            "token": "session-token",
+            "API_POLL_INTERVAL": 30,
+            "ignoreSSL": False,
+            "device_name": "ccu2-abc123",
+            "device_type": 2,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # rotated token persisted
+    assert entry.data["token"] == "rotated-token"
+
+    states = {s.entity_id: s.state for s in hass.states.async_all()}
+    assert states["sensor.ccu2_abc123_pv_power"] == "850"
+    assert states["sensor.ccu2_abc123_state_of_charge"] == "72.5"
+    assert states["sensor.ccu2_abc123_grid_power"] == "unknown"
+    assert states["sensor.ccu2_abc123_status"] == "Offline Leistungsmodus"
+    assert states["sensor.ccu2_abc123_battery_2_soc"] == "70"
+    assert states["sensor.ccu2_abc123_battery_1_voltage"] == "52.82"
+    assert states["sensor.ccu2_abc123_battery_1_software_version"] == "6.7.1"
+    assert states["sensor.ccu2_abc123_battery_capacity_total"] == "10598.0"
+    assert states["sensor.ccu2_abc123_battery_power"] == "-330.0"
+    assert states["sensor.ccu2_abc123_ccu_temperature"] == "41.5"
+    assert states["sensor.ccu2_abc123_grid_feed_in_today"] == "2.0"
+    assert states["sensor.ccu2_abc123_firmware_version"] == "2.16.0"
+    assert states["number.ccu2_abc123_maximum_soc"] == "95"
+    assert states["select.ccu2_abc123_power_meter_type"] == "shelly_3em_pro"
+    assert states["select.ccu2_abc123_charge_plan"] == "none"
+    assert states["switch.ccu2_abc123_ups_mode"] == "off"
+    assert states["switch.ccu2_abc123_automatic_calibration"] == "on"
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": "number.ccu2_abc123_maximum_soc", "value": 90}, blocking=True
+    )
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": "select.ccu2_abc123_charge_plan", "option": "time"}, blocking=True
+    )
+    await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.ccu2_abc123_ups_mode"}, blocking=True)
+    updates = [c for c in backend.calls if c[0] == "UPDATE_DEVICE"]
+    assert len(updates) == 3
+    last = updates[-1][1]
+    assert last["limitBatteryCharge"] == 90 and last["chargePlan"] == "time" and last["upsMode"] is True
+    assert last["name"] == "ccu2-abc123"
+    assert hass.states.get("switch.ccu2_abc123_ups_mode").state == "on"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_options_flow_and_duplicate_v2(hass: HomeAssistant, backend):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="v2_ccu2-abc123",
+        data={
+            "api_version": "v2",
+            "email": "a@b.de",
+            "token": "session-token",
+            "API_POLL_INTERVAL": 30,
+            "ignoreSSL": False,
+            "device_name": "ccu2-abc123",
+            "device_type": 2,
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # options: change interval -> entry reloads with the new interval
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["step_id"] == "init"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"API_POLL_INTERVAL": 60, "ignoreSSL": False}
+    )
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    assert coordinator.update_interval.total_seconds() == 60
+
+    # duplicate: setting up the same CCUv2 again aborts
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "v2"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "API_POLL_INTERVAL": 30, "ignoreSSL": False}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "123456", "clear_tokens": False}
+    )
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+
+
+async def test_v2_fewer_requests(hass: HomeAssistant, backend):
+    """Battery and status data are not requested on every poll."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            "api_version": "v2",
+            "email": "a@b.de",
+            "token": "session-token",
+            "API_POLL_INTERVAL": 30,
+            "ignoreSSL": False,
+            "device_name": "ccu2-abc123",
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    await coordinator.async_refresh()
+    await coordinator.async_refresh()
+    kinds = [c[1].get("requestType", c[0]) for c in backend.calls if c[0] in ("DATA", "STATUS_DEVICE")]
+    assert kinds.count("live") == 3
+    assert kinds.count("liveBttr") == 1
+    assert kinds.count("STATUS_DEVICE") == 1
+    assert kinds.count("today") == 1
+    # energy dashboard: house energy uses state_class total with a daily last_reset
+    state = hass.states.get("sensor.ccu2_abc123_house_energy_today")
+    assert state.attributes["state_class"] == "total"
+    assert state.attributes["last_reset"] is not None
+    assert hass.states.get("sensor.ccu2_abc123_grid_feed_in_today").attributes["state_class"] == "total_increasing"

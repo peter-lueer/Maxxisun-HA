@@ -1,20 +1,28 @@
 import logging
-from datetime import timedelta, datetime
+from datetime import datetime
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
-from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 
-from .const import CONTROL_DIAGNOSTIC_MAP, DOMAIN, SENSOR_MAP
+from .const import (
+    API_VERSION_V2,
+    CONF_API_VERSION,
+    CONTROL_DIAGNOSTIC_MAP,
+    DOMAIN,
+    SENSOR_MAP,
+    V2_BATTERY_MAP,
+    V2_DIAGNOSTIC_MAP,
+    V2_SENSOR_MAP,
+)
 from .coordinator import APICoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -23,23 +31,12 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities):
     """Set up sensors from config entry using DataUpdateCoordinator."""
     data = hass.data[DOMAIN][entry.entry_id]
-    session = async_get_clientsession(hass)
-    api_interval = int(data.get("API_POLL_INTERVAL"))
+    if data.get(CONF_API_VERSION) == API_VERSION_V2:
+        _async_setup_entry_v2(data["coordinator"], async_add_entities)
+        return
 
-    _LOGGER.info("Coordinator init with Interval %s seconds", api_interval)
-
-    coordinator = hass.data[DOMAIN][entry.entry_id].get("coordinator")
-    if not coordinator:
-        coordinator = APICoordinator(
-            hass=hass,
-            session=session,
-            token=data["token"],
-            api_poll_interval=api_interval,
-            ignoreSSL=data["ignoreSSL"],
-        )
-        hass.data[DOMAIN][entry.entry_id]["coordinator"] = coordinator
-
-    await coordinator.async_config_entry_first_refresh()
+    # coordinator is created and refreshed in __init__.async_setup_entry
+    coordinator: APICoordinator = data["coordinator"]
 
     device_id = coordinator.data.get("deviceId", "unknown") if coordinator.data else "unknown"
     entities = []
@@ -137,20 +134,168 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             )
         )
 
-    async_add_entities(entities, True)
-
-    # Eigenes Intervall erzwingen
-    poll_interval = timedelta(seconds=api_interval)
-
-    async def force_refresh(_):
-        _LOGGER.debug("Foreced refresh triggered")
-        await coordinator.async_request_refresh()
-
-    async_track_time_interval(hass, force_refresh, poll_interval)
+    async_add_entities(entities)
 
 
-class BaseDeviceSensor(SensorEntity):
-    """Basisklasse mit Device-Zuordnung."""
+def _async_setup_entry_v2(coordinator, async_add_entities):
+    """Create the sensors for a CCUv2 device (coordinator already refreshed in __init__)."""
+    device_id = coordinator.device_name
+    entities = []
+    for key, (translation_key, unit, icon, force_int, state_class, device_class) in V2_SENSOR_MAP.items():
+        entities.append(
+            DeviceValueSensor(
+                coordinator, key, translation_key, unit, device_id, icon, force_int, state_class, device_class
+            )
+        )
+    for field, (translation_key, unit, icon, _is_writable) in V2_DIAGNOSTIC_MAP.items():
+        entities.append(
+            DeviceConfigDiagnosticSensor(coordinator, translation_key, field, device_id, unit=unit, icon=icon)
+        )
+    entities.append(V2StatusSensor(coordinator, device_id))
+    batteries = (coordinator.data or {}).get("batteries") or []
+    for idx in range(len(batteries)):
+        for key, spec in V2_BATTERY_MAP.items():
+            entities.append(V2BatterySensor(coordinator, device_id, idx, key, spec))
+    if batteries:
+        for key in ("capacity", "stored", "power"):
+            entities.append(V2BatteryTotalSensor(coordinator, device_id, key))
+    async_add_entities(entities)
+
+
+class _V2DeviceMixin:
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._device_id)},
+            name=f"{self._device_id}",
+            manufacturer="Maxxisun",
+            model=f"{self._device_id}".upper(),
+        )
+
+
+class V2BatterySensor(_V2DeviceMixin, CoordinatorEntity, SensorEntity):
+    """One value of one battery (DATA liveBttr)."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator, device_id, index, key, spec):
+        super().__init__(coordinator)
+        pos, translation_key, unit, icon, factor, state_class, device_class, diagnostic = spec
+        self._device_id = device_id
+        self._index = index
+        self._pos = pos
+        self._factor = factor
+        self._attr_translation_key = translation_key
+        self._attr_translation_placeholders = {"index": str(index + 1)}
+        self._attr_unique_id = f"{device_id}_battery_{index + 1}_{key}"
+        self._attr_native_unit_of_measurement = unit
+        self._attr_icon = icon
+        if state_class is not None:
+            self._attr_state_class = state_class
+        if device_class is not None:
+            self._attr_device_class = device_class
+        if diagnostic:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self):
+        batteries = (self.coordinator.data or {}).get("batteries") or []
+        if self._index >= len(batteries) or self._pos >= len(batteries[self._index]):
+            return None
+        value = batteries[self._index][self._pos]
+        if self._factor in (None, 1) or value is None:
+            return value
+        try:
+            value = float(value) * self._factor
+        except (TypeError, ValueError):
+            return None
+        return round(value, 2)
+
+
+class V2BatteryTotalSensor(_V2DeviceMixin, CoordinatorEntity, SensorEntity):
+    """Sum over all batteries: capacity, stored energy, net battery power (in - out)."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator, device_id, key):
+        super().__init__(coordinator)
+        self._device_id = device_id
+        self._key = key
+        self._attr_unique_id = f"{device_id}_battery_total_{key}"
+        if key == "power":
+            self._attr_translation_key = "v2_battery_power_total"
+            self._attr_native_unit_of_measurement = "W"
+            self._attr_device_class = SensorDeviceClass.POWER
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_icon = "mdi:battery-charging"
+        else:
+            self._attr_translation_key = f"v2_battery_{key}_total"
+            self._attr_native_unit_of_measurement = "Wh"
+            self._attr_device_class = SensorDeviceClass.ENERGY_STORAGE
+            if key == "stored":
+                self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_icon = "mdi:battery-high"
+
+    @property
+    def native_value(self):
+        batteries = (self.coordinator.data or {}).get("batteries") or []
+        if not batteries:
+            return None
+        try:
+            if self._key == "capacity":
+                return sum(float(b[0] or 0) for b in batteries)
+            if self._key == "stored":
+                return sum(float(b[1] or 0) for b in batteries)
+            # positive = charging, negative = discharging
+            return sum(float(b[3] or 0) - float(b[4] or 0) for b in batteries)
+        except (TypeError, ValueError, IndexError):
+            return None
+
+
+class V2StatusSensor(CoordinatorEntity, SensorEntity):
+    """Status messages of the CCUv2 (STATUS_DEVICE), e.g. 'Offline Leistungsmodus'."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "v2_status"
+    _attr_icon = "mdi:message-alert-outline"
+
+    def __init__(self, coordinator, device_id):
+        super().__init__(coordinator)
+        self._device_id = device_id
+        self._attr_unique_id = f"{device_id}_status"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._device_id)},
+            name=f"{self._device_id}",
+            manufacturer="Maxxisun",
+            model=f"{self._device_id}".upper(),
+        )
+
+    def _texts(self) -> list:
+        texts = (self.coordinator.data or {}).get("status_texts")
+        return texts if isinstance(texts, list) else []
+
+    @property
+    def native_value(self):
+        if (self.coordinator.data or {}).get("status_texts") is None:
+            return None
+        headers = [str(t.get("header", "")) for t in self._texts() if isinstance(t, dict)]
+        value = ", ".join(h for h in headers if h) or "OK"
+        return value[:255]
+
+    @property
+    def extra_state_attributes(self):
+        attrs = {"messages": self._texts()}
+        ts = (self.coordinator.data or {}).get("status_timestamp")
+        if ts:
+            attrs["timestamp"] = datetime.fromtimestamp(ts / 1000).isoformat()
+        return attrs
+
+
+class BaseDeviceSensor(CoordinatorEntity, SensorEntity):
+    """Basisklasse mit Device-Zuordnung (Updates kommen vom Coordinator)."""
 
     def __init__(
         self,
@@ -165,7 +310,7 @@ class BaseDeviceSensor(SensorEntity):
         name=None,
         translation_placeholders=None,
     ):
-        self.coordinator = coordinator
+        super().__init__(coordinator)
         if name is not None:
             self._attr_name = name
         if translation_key is not None:
@@ -192,11 +337,6 @@ class BaseDeviceSensor(SensorEntity):
             manufacturer="Maxxisun",
             model=f"{self._device_id}".upper(),
         )
-
-    async def async_update(self):
-        """Erzwingt manuelles Update (nur bei Serviceaufruf nötig)."""
-        _LOGGER.debug("Update triggered")
-        await self.coordinator.async_request_refresh()
 
 
 class DeviceValueSensor(BaseDeviceSensor):
@@ -232,12 +372,19 @@ class DeviceValueSensor(BaseDeviceSensor):
         return value
 
     @property
+    def last_reset(self):
+        """CCUv2 'today' values restart at local midnight (needed for state_class total)."""
+        if self._key.startswith("today_") and getattr(self, "_attr_state_class", None) == SensorStateClass.TOTAL:
+            return dt_util.start_of_local_day()
+        return None
+
+    @property
     def icon(self):
-        if self._key != "SOC":
+        if self._key not in ("SOC", "live_CAP"):
             return self._attr_icon
         data = self.coordinator.data or {}
         try:
-            soc = float(data.get("SOC", 0) or 0)
+            soc = float(data.get(self._key, 0) or 0)
         except (ValueError, TypeError):
             soc = 0.0
             return "mdi:battery-remove"

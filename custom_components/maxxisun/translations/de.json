@@ -3,6 +3,14 @@
   "config": {
     "step": {
       "user": {
+        "title": "Maxxisun",
+        "description": "Welche CCU-Generation möchtest du verbinden?",
+        "menu_options": {
+          "v1": "CCUv1 (maxxisun.app, E-Mail + CCU-ID)",
+          "v2": "CCUv2 (Maxxicharge-App-Konto, E-Mail-Code)"
+        }
+      },
+      "v1": {
         "data": {
           "email": "E-Mail",
           "ccu": "CCU",
@@ -10,47 +18,201 @@
           "ignoreSSL": "SSL ignorieren"
         },
         "description": "CCU eingeben"
+      },
+      "v2": {
+        "data": {
+          "email": "E-Mail",
+          "API_POLL_INTERVAL": "Intervall (s)",
+          "ignoreSSL": "SSL ignorieren"
+        },
+        "description": "E-Mail-Adresse deines Maxxicharge-App-Kontos. Es wird ein Bestätigungscode an diese Adresse gesendet."
+      },
+      "v2_confirm": {
+        "data": {
+          "code": "Bestätigungscode",
+          "clear_tokens": "Andere Sitzungen abmelden (nur wenn maximale Anzahl Logins erreicht)"
+        },
+        "description": "Gib den Code ein, der an {email} gesendet wurde."
+      },
+      "v2_device": {
+        "data": {
+          "device_name": "Gerät"
+        },
+        "description": "Wähle das Gerät, das hinzugefügt werden soll."
+      },
+      "reauth_confirm": {
+        "title": "Erneut anmelden",
+        "description": "Die CCUv2-Sitzung für {email} ist nicht mehr gültig. Weiter, um einen neuen Bestätigungscode anzufordern."
       }
+    },
+    "error": {
+      "auth_failed": "Anmeldung fehlgeschlagen",
+      "no_token": "Kein Token erhalten",
+      "cannot_connect": "Verbindung fehlgeschlagen",
+      "user_not_found": "Kein Konto für diese E-Mail gefunden",
+      "invalid_code": "Bestätigungscode ungültig",
+      "max_logins": "Maximale Anzahl an Logins erreicht. 'Andere Sitzungen abmelden' aktivieren und Code erneut eingeben."
+    },
+    "abort": {
+      "no_devices": "Keine Geräte im Konto gefunden",
+      "already_configured": "Gerät ist bereits eingerichtet",
+      "reauth_successful": "Erneute Anmeldung erfolgreich",
+      "reauth_not_supported": "Erneute Anmeldung wird nur für CCUv2 unterstützt"
     }
   },
   "entity": {
     "sensor": {
-      "state_of_charge": { "name": "Ladezustand" },
-      "wifi_strength": { "name": "WLAN-Signal" },
-      "power_out": { "name": "Leistung Ausgang" },
-      "power_from_grid": { "name": "Leistung vom Netz" },
-      "pv_power_total": { "name": "PV-Gesamtleistung" },
-      "firmware_version": { "name": "Firmware-Version" },
-      "converter_version": { "name": "Wechselrichter {index} Version" },
-      "battery_capacity": { "name": "Batterie {index} Kapazität" },
-      "battery_charging": { "name": "Batterie laden" },
-      "power_battery": { "name": "Batterieleistung" },
-      "battery_capacity_total": { "name": "Batteriekapazität" },
-      "meter_ip": { "name": "Messgerät IP" }
+      "state_of_charge": {
+        "name": "Ladezustand"
+      },
+      "wifi_strength": {
+        "name": "WLAN-Signal"
+      },
+      "power_out": {
+        "name": "Leistung Ausgang"
+      },
+      "power_from_grid": {
+        "name": "Leistung vom Netz"
+      },
+      "pv_power_total": {
+        "name": "PV-Gesamtleistung"
+      },
+      "firmware_version": {
+        "name": "Firmware-Version"
+      },
+      "converter_version": {
+        "name": "Wechselrichter {index} Version"
+      },
+      "battery_capacity": {
+        "name": "Batterie {index} Kapazität"
+      },
+      "battery_charging": {
+        "name": "Batterie laden"
+      },
+      "power_battery": {
+        "name": "Batterieleistung"
+      },
+      "battery_capacity_total": {
+        "name": "Batteriekapazität"
+      },
+      "meter_ip": {
+        "name": "Messgerät IP"
+      },
+      "v2_pv_power": {
+        "name": "PV-Leistung"
+      },
+      "v2_house_power": {
+        "name": "Hausverbrauch"
+      },
+      "v2_grid_power": {
+        "name": "Netzleistung"
+      },
+      "v2_ccu_power": {
+        "name": "CCU-Leistung"
+      },
+      "v2_ccu_temperature": {
+        "name": "CCU-Temperatur"
+      },
+      "v2_pv_energy_today": {
+        "name": "PV-Energie heute"
+      },
+      "v2_house_energy_today": {
+        "name": "Hausverbrauch heute"
+      },
+      "v2_ccu_consumption_today": {
+        "name": "CCU-Bezug heute"
+      },
+      "v2_ccu_feed_today": {
+        "name": "CCU-Einspeisung heute"
+      },
+      "v2_grid_consumption_today": {
+        "name": "Netzbezug heute"
+      },
+      "v2_grid_feed_today": {
+        "name": "Netzeinspeisung heute"
+      },
+      "v2_inverter_variant": {
+        "name": "Wechselrichter-Variante"
+      },
+      "v2_r2p_license": {
+        "name": "R2P-Lizenz"
+      },
+      "v2_status": {
+        "name": "Status"
+      },
+      "v2_battery_capacity": {
+        "name": "Batterie {index} Kapazität"
+      },
+      "v2_battery_stored": {
+        "name": "Batterie {index} Energieinhalt"
+      },
+      "v2_battery_soc": {
+        "name": "Batterie {index} Ladezustand"
+      },
+      "v2_battery_power_in": {
+        "name": "Batterie {index} Ladeleistung"
+      },
+      "v2_battery_power_out": {
+        "name": "Batterie {index} Entladeleistung"
+      },
+      "v2_battery_voltage": {
+        "name": "Batterie {index} Spannung"
+      },
+      "v2_battery_sw_version": {
+        "name": "Batterie {index} Softwareversion"
+      },
+      "v2_battery_capacity_total": {
+        "name": "Batteriekapazität gesamt"
+      },
+      "v2_battery_stored_total": {
+        "name": "Batterie-Energieinhalt gesamt"
+      },
+      "v2_battery_power_total": {
+        "name": "Batterieleistung"
+      }
     },
     "number": {
-      "number_of_batteries": { "name": "Batterien im System (Anzahl)" },
-      "min_soc": { "name": "Minimale Entladung" },
-      "max_soc": { "name": "Maximale Ladung" },
-      "max_output_power": { "name": "Mikro-Wechselrichter maximale Leistung" },
-      "base_load": { "name": "Ausgabe korrigieren" },
-      "threshold": { "name": "Reaktionstoleranz" },
-      "offline_output": { "name": "Offline-Ausgangsleistung" }
+      "number_of_batteries": {
+        "name": "Batterien im System (Anzahl)"
+      },
+      "min_soc": {
+        "name": "Minimale Entladung"
+      },
+      "max_soc": {
+        "name": "Maximale Ladung"
+      },
+      "max_output_power": {
+        "name": "Mikro-Wechselrichter maximale Leistung"
+      },
+      "base_load": {
+        "name": "Ausgabe korrigieren"
+      },
+      "threshold": {
+        "name": "Reaktionstoleranz"
+      },
+      "offline_output": {
+        "name": "Offline-Ausgangsleistung"
+      },
+      "v2_limit_ccu_power_out": {
+        "name": "CCU-Ausgangsleistung Limit"
+      }
     },
     "select": {
       "power_meter": {
         "name": "Messgerättyp",
-        "options": {
+        "state": {
           "none": "Keins",
           "poweropti": "PowerOpti",
           "ecotracker": "EcoTracker",
           "shelly_3em": "Shelly 3EM",
-          "shelly_3em_pro": "Shelly 3EM Pro"
+          "shelly_3em_pro": "Shelly 3EM Pro",
+          "iometer": "IOmeter",
+          "shelly_3em_pro_3ct63": "Shelly Pro 3EM 3CT 63"
         }
       },
       "ccu_speed": {
         "name": "CCU-Geschwindigkeit",
-        "options": {
+        "state": {
           "slow": "Langsam",
           "normal": "Normal",
           "fast": "Schnell"
@@ -58,9 +220,37 @@
       },
       "dc_algorithm": {
         "name": "DC/DC-Algorithmus",
-        "options": {
+        "state": {
           "basic": "Basic",
           "forced": "Forced"
+        }
+      },
+      "v2_charge_plan": {
+        "name": "Ladeplan",
+        "state": {
+          "none": "Keiner",
+          "time": "Zeitplan",
+          "price": "Preisplan"
+        }
+      }
+    },
+    "switch": {
+      "v2_ups_mode": {
+        "name": "USV-Modus"
+      },
+      "v2_auto_calibration": {
+        "name": "Automatische Kalibrierung"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Optionen",
+        "description": "Abfrageintervall und SSL-Prüfung. Die Integration wird nach dem Speichern neu geladen.",
+        "data": {
+          "API_POLL_INTERVAL": "Intervall (s)",
+          "ignoreSSL": "SSL ignorieren"
         }
       }
     }

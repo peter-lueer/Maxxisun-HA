@@ -12,3 +12,6 @@ __pycache__/
 # OS files
 .DS_Store
 Thumbs.db
+
+# CCUv2 probe token cache
+tools/.ccuv2_token.json

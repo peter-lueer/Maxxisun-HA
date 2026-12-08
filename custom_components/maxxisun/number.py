@@ -5,14 +5,13 @@ import aiohttp
 from homeassistant.components.number import NumberEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity import (
     DeviceInfo,
     EntityCategory,
 )
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, CONTROL_NUMBER_MAP
+from .const import API_VERSION_V2, CONF_API_VERSION, DOMAIN, CONTROL_NUMBER_MAP, V2_CONTROL_NUMBER_MAP
 from .coordinator import APICoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -21,26 +20,35 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities):
     """Set up number entities using the shared APICoordinator."""
     data = hass.data[DOMAIN][entry.entry_id]
-    session = async_get_clientsession(hass)
-    api_interval = int(data.get("API_POLL_INTERVAL"))
-
-    coordinator: Optional[APICoordinator] = data.get("coordinator")
-    if not coordinator:
-        coordinator = APICoordinator(
-            hass=hass,
-            session=session,
-            token=data["token"],
-            api_poll_interval=api_interval,
-            ignoreSSL=data["ignoreSSL"],
+    if data.get(CONF_API_VERSION) == API_VERSION_V2:
+        coordinator_v2 = data["coordinator"]
+        async_add_entities(
+            [
+                DeviceConfigNumber(
+                    coordinator_v2,
+                    translation_key,
+                    field,
+                    coordinator_v2.device_name,
+                    unit=unit,
+                    icon=icon,
+                    read_only=not is_writable,
+                    min_value=min_value,
+                    max_value=max_value,
+                )
+                for field, (
+                    translation_key,
+                    unit,
+                    icon,
+                    is_writable,
+                    min_value,
+                    max_value,
+                ) in V2_CONTROL_NUMBER_MAP.items()
+            ]
         )
-        hass.data[DOMAIN][entry.entry_id]["coordinator"] = coordinator
+        return
 
-    # Load config once to initialize values
-    try:
-        await coordinator.async_config_entry_first_refresh()
-        # await coordinator.async_get_config()
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.warning("Initial config load failed: %s", err)
+    # coordinator is created and refreshed in __init__.async_setup_entry
+    coordinator: APICoordinator = data["coordinator"]
 
     device_id = coordinator.data.get("deviceId", "unknown") if coordinator.data else "unknown"
     entities = []
@@ -59,7 +67,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             )
         )
 
-    async_add_entities(entities, True)
+    async_add_entities(entities)
 
 
 class DeviceConfigNumber(CoordinatorEntity, NumberEntity):
@@ -74,6 +82,8 @@ class DeviceConfigNumber(CoordinatorEntity, NumberEntity):
         unit: Optional[str] = None,
         icon: Optional[str] = None,
         read_only: bool = False,
+        min_value: float = 0,
+        max_value: float = 1000,
     ):
         super().__init__(coordinator)
         self._attr_translation_key = translation_key
@@ -84,10 +94,10 @@ class DeviceConfigNumber(CoordinatorEntity, NumberEntity):
         self._attr_suggested_object_id = f"{device_id}_{field}".lower()
         self._attr_icon = icon or "mdi:numeric"
         self._attr_entity_category = EntityCategory.CONFIG
-        self._attr_unit_of_measurement = unit
+        self._attr_native_unit_of_measurement = unit
         # Reasonable bounds for numeric inputs (0-100 for percentages, 0-1000 for W, etc.)
-        self._attr_native_min_value = 0
-        self._attr_native_max_value = 1000
+        self._attr_native_min_value = min_value
+        self._attr_native_max_value = max_value
         self._attr_native_step = 1
         self._read_only = read_only
 
