@@ -60,3 +60,70 @@ async def test_v1_relogin_on_401(hass: HomeAssistant, aioclient_mock):
     await hass.async_block_till_done()
     assert entry.data["token"] == "new-token"
     assert hass.states.get("sensor.maxxi_1_state_of_charge").state == "60"
+
+
+async def test_v1_relogin_backoff(hass: HomeAssistant, aioclient_mock):
+    """A rejected re-login is not repeated on every poll."""
+    from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
+
+    state = {"expired": False, "logins": 0}
+
+    async def last(method, url, data):
+        if state["expired"]:
+            return AiohttpClientMockResponse(method, url, status=401)
+        return AiohttpClientMockResponse(method, url, json={"deviceId": "maxxi-1", "SOC": 60})
+
+    async def login(method, url, data):
+        state["logins"] += 1
+        return AiohttpClientMockResponse(method, url, status=401)
+
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/last", side_effect=last)
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/config", json={})
+    aioclient_mock.post(f"{API_BASE_URL}/api/authentication/log-in", side_effect=login)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"email": "a@b.de", "ccu": "maxxi-1", "token": "old", "API_POLL_INTERVAL": 30, "ignoreSSL": False},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+
+    state["expired"] = True
+    for _ in range(3):
+        await coordinator.async_refresh()
+    assert not coordinator.last_update_success
+    assert state["logins"] == 1
+
+
+async def test_v1_write_relogin_on_401(hass: HomeAssistant, aioclient_mock):
+    """Writing a setting with an expired JWT logs in again and repeats the write."""
+    from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
+
+    puts = []
+
+    async def put(method, url, data):
+        if aioclient_mock.mock_calls[-1][3]["Authorization"] != "Bearer new-token":
+            return AiohttpClientMockResponse(method, url, status=401)
+        puts.append(data)
+        return AiohttpClientMockResponse(method, url, json=data)
+
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/last", json={"deviceId": "maxxi-1", "SOC": 60})
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/config", json={"minSOC": 10, "maxSOC": 95})
+    aioclient_mock.put(f"{API_BASE_URL}/api/device/config", side_effect=put)
+    aioclient_mock.post(f"{API_BASE_URL}/api/authentication/log-in", json={"jwt": "new-token"})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"email": "a@b.de", "ccu": "maxxi-1", "token": "old", "API_POLL_INTERVAL": 30, "ignoreSSL": False},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": "number.maxxi_1_minimum_soc", "value": 20}, blocking=True
+    )
+    assert entry.data["token"] == "new-token"
+    assert len(puts) == 1
+    assert puts[0]["minSOC"] == 20 and puts[0]["maxSOC"] == 95 and puts[0]["deviceId"] == "maxxi-1"
+    assert hass.states.get("number.maxxi_1_minimum_soc").state == "20"

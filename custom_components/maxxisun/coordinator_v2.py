@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import logging
 from datetime import timedelta
@@ -51,6 +52,8 @@ class APICoordinatorV2(DataUpdateCoordinator):
         self._last_batteries = None
         self._status: dict[str, Any] = {}
         self._last_status = None
+        # serializes setting changes (read-modify-write of the whole device object)
+        self._write_lock = asyncio.Lock()
 
         super().__init__(
             hass,
@@ -143,24 +146,26 @@ class APICoordinatorV2(DataUpdateCoordinator):
 
     async def async_set_config_field(self, field: str, value: Any) -> Optional[dict]:
         """Change one setting. The app sends the full device object via UPDATE_DEVICE."""
-        try:
-            if self.config is None:
+        # One write at a time, and always based on the current device object: the cached one
+        # can be minutes old, sending it back would undo changes made in the app meanwhile.
+        async with self._write_lock:
+            try:
                 await self._refresh_user()
-            device = copy.deepcopy(self.config)
-            device[field] = value
-            _LOGGER.debug("UPDATE_DEVICE %s: %s=%s", self.device_name, field, value)
-            user = await self.api.update_device(device)
-        except MaxxiAuthError as err:
-            self._entry.async_start_reauth(self.hass)
-            raise HomeAssistantError("CCUv2 token invalid, please re-authenticate") from err
-        except MaxxiApiError as err:
-            raise HomeAssistantError(f"Updating {field} failed: {err}") from err
+                device = copy.deepcopy(self.config)
+                device[field] = value
+                _LOGGER.debug("UPDATE_DEVICE %s: %s=%s", self.device_name, field, value)
+                user = await self.api.update_device(device)
+            except MaxxiAuthError as err:
+                self._entry.async_start_reauth(self.hass)
+                raise HomeAssistantError("CCUv2 token invalid, please re-authenticate") from err
+            except MaxxiApiError as err:
+                raise HomeAssistantError(f"Updating {field} failed: {err}") from err
 
-        updated = find_device(user, self.device_name) if user else None
-        if updated is not None:
-            self.config = updated
-        else:
-            self.config = device
-        self._last_user = dt_util.utcnow()
+            updated = find_device(user, self.device_name) if user else None
+            if updated is not None:
+                self.config = updated
+            else:
+                self.config = device
+            self._last_user = dt_util.utcnow()
         self.async_update_listeners()
         return self.config

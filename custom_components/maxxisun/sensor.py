@@ -10,7 +10,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -34,7 +34,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     """Set up sensors from config entry using DataUpdateCoordinator."""
     data = hass.data[DOMAIN][entry.entry_id]
     if data.get(CONF_API_VERSION) == API_VERSION_V2:
-        _async_setup_entry_v2(data["coordinator"], async_add_entities)
+        _async_setup_entry_v2(entry, data["coordinator"], async_add_entities)
         return
 
     # coordinator is created and refreshed in __init__.async_setup_entry
@@ -139,7 +139,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     async_add_entities(entities)
 
 
-def _async_setup_entry_v2(coordinator, async_add_entities):
+def _async_setup_entry_v2(entry, coordinator, async_add_entities):
     """Create the sensors for a CCUv2 device (coordinator already refreshed in __init__)."""
     device_id = coordinator.device_name
     entities = []
@@ -154,16 +154,32 @@ def _async_setup_entry_v2(coordinator, async_add_entities):
             DeviceConfigDiagnosticSensor(coordinator, translation_key, field, device_id, unit=unit, icon=icon)
         )
     entities.append(V2StatusSensor(coordinator, device_id))
-    batteries = (coordinator.data or {}).get("batteries") or []
-    for idx in range(len(batteries)):
-        for key, spec in V2_BATTERY_MAP.items():
-            entities.append(V2BatterySensor(coordinator, device_id, idx, key, spec))
-        for direction in ("charge", "discharge"):
-            entities.append(V2BatteryEnergySensor(coordinator, device_id, idx, direction))
-    if batteries:
-        for key in ("capacity", "stored", "power"):
-            entities.append(V2BatteryTotalSensor(coordinator, device_id, key))
     async_add_entities(entities)
+
+    # Battery sensors are added as soon as the batteries are known: the battery request is
+    # non-fatal, so the list can be missing at setup, and batteries can be added later.
+    known_batteries = 0
+
+    @callback
+    def _async_add_battery_entities() -> None:
+        nonlocal known_batteries
+        batteries = (coordinator.data or {}).get("batteries") or []
+        if len(batteries) <= known_batteries:
+            return
+        new_entities = []
+        for idx in range(known_batteries, len(batteries)):
+            for key, spec in V2_BATTERY_MAP.items():
+                new_entities.append(V2BatterySensor(coordinator, device_id, idx, key, spec))
+            for direction in ("charge", "discharge"):
+                new_entities.append(V2BatteryEnergySensor(coordinator, device_id, idx, direction))
+        if known_batteries == 0:
+            for key in ("capacity", "stored", "power"):
+                new_entities.append(V2BatteryTotalSensor(coordinator, device_id, key))
+        known_batteries = len(batteries)
+        async_add_entities(new_entities)
+
+    _async_add_battery_entities()
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_battery_entities))
 
 
 class _V2DeviceMixin:

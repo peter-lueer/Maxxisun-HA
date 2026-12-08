@@ -1,6 +1,24 @@
 # Changelog
 
-## [2.0.3] - unreleased
+## [2.0.4] - unreleased
+
+### Fixes
+- Settings: writes are serialized and always based on the current device settings, which are read from the backend
+  right before writing. A change made in the app since the last poll is no longer overwritten with its old value,
+  and two quick changes in Home Assistant no longer overwrite each other (CCUv1 and CCUv2).
+- CCUv1: an expired token while changing a setting triggers a re-login and the write is repeated once
+  (previously the change failed with "HTTP 401").
+- CCUv1: a failed re-login is no longer repeated on every poll. The next attempt is made after 60 s, doubled on
+  every further failure up to 1 hour.
+- CCUv1: connection errors while changing a setting are reported as a proper error message.
+- CCUv2: battery sensors are added as soon as the batteries are reported. They no longer stay missing until a
+  reload when the battery request failed during startup, and batteries added later get their sensors automatically.
+
+### Maintenance
+- Tests for the v1 re-login backoff, the v1 write with an expired token, the v2 write based on current settings
+  and battery sensors added after setup.
+
+## [2.0.3] - 2026-12-08
 
 ### Features
 - Per-battery charge / discharge energy sensors for the CCUv2 (kWh, trapezoidal integral of the battery power,

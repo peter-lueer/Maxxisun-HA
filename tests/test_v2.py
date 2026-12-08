@@ -316,3 +316,59 @@ async def test_battery_energy_trapezoidal(hass: HomeAssistant, backend, freezer)
     await coordinator.async_refresh()
     await hass.async_block_till_done()
     assert float(hass.states.get(charge2).state) == pytest.approx(200 * 60 / 3600 / 1000, abs=1e-6)
+
+
+V2_ENTRY_DATA = {
+    "api_version": "v2",
+    "email": "a@b.de",
+    "token": "session-token",
+    "API_POLL_INTERVAL": 30,
+    "ignoreSSL": False,
+    "device_name": "ccu2-abc123",
+}
+
+
+async def test_v2_write_uses_current_device(hass: HomeAssistant, backend):
+    """A setting changed in the app since the last poll is not written back with its old value."""
+    entry = MockConfigEntry(domain=DOMAIN, data=dict(V2_ENTRY_DATA))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    backend.device["limitBatteryDischarge"] = 25  # changed in the app
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": "number.ccu2_abc123_maximum_soc", "value": 90}, blocking=True
+    )
+    sent = [c for c in backend.calls if c[0] == "UPDATE_DEVICE"][-1][1]
+    assert sent["limitBatteryCharge"] == 90
+    assert sent["limitBatteryDischarge"] == 25
+    assert hass.states.get("number.ccu2_abc123_minimum_soc").state == "25"
+
+
+async def test_v2_batteries_added_later(hass: HomeAssistant, backend, freezer):
+    """Battery sensors appear without a reload when the batteries are only reported after setup."""
+    batteries = backend.batteries
+    backend.batteries = []
+    entry = MockConfigEntry(domain=DOMAIN, data=dict(V2_ENTRY_DATA))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+    assert hass.states.get("sensor.ccu2_abc123_battery_1_soc") is None
+
+    backend.batteries = batteries[:1]
+    freezer.tick(61)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.ccu2_abc123_battery_1_soc").state == "74"
+    assert hass.states.get("sensor.ccu2_abc123_battery_capacity_total").state == "5222.0"
+    assert hass.states.get("sensor.ccu2_abc123_battery_2_soc") is None
+
+    backend.batteries = batteries
+    freezer.tick(61)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.ccu2_abc123_battery_2_soc").state == "70"
+    assert hass.states.get("sensor.ccu2_abc123_battery_capacity_total").state == "10598.0"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
