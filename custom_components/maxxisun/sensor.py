@@ -30,6 +30,16 @@ from .coordinator import APICoordinator
 _LOGGER = logging.getLogger(__name__)
 
 
+def _ms_to_datetime(ts) -> Optional[datetime]:
+    """Backend timestamp (ms since epoch) -> timezone aware datetime, None if it is not usable."""
+    if not ts or isinstance(ts, bool):
+        return None
+    try:
+        return dt_util.utc_from_timestamp(float(ts) / 1000)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities):
     """Set up sensors from config entry using DataUpdateCoordinator."""
     data = hass.data[DOMAIN][entry.entry_id]
@@ -40,8 +50,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     # coordinator is created and refreshed in __init__.async_setup_entry
     coordinator: APICoordinator = data["coordinator"]
 
-    device_id = coordinator.data.get("deviceId", "unknown") if coordinator.data else "unknown"
-    entities = []
+    device_id = (coordinator.data or {}).get("deviceId") or entry.data.get("ccu") or "unknown"
+    entities = [LastUpdateSensor(coordinator, device_id)]
 
     # einfache Werte
     for key, (translation_key, unit, icon, force_int, stateClass, deviceClass) in SENSOR_MAP.items():
@@ -142,7 +152,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
 def _async_setup_entry_v2(entry, coordinator, async_add_entities):
     """Create the sensors for a CCUv2 device (coordinator already refreshed in __init__)."""
     device_id = coordinator.device_name
-    entities = []
+    entities = [LastUpdateSensor(coordinator, device_id)]
     for key, (translation_key, unit, icon, force_int, state_class, device_class) in V2_SENSOR_MAP.items():
         entities.append(
             DeviceValueSensor(
@@ -286,7 +296,12 @@ class V2BatteryEnergySensor(_V2DeviceMixin, CoordinatorEntity, RestoreSensor):
             return
         if self._last_ts is not None and self._last_power is not None:
             seconds = (ts - self._last_ts).total_seconds()
-            if 0 < seconds <= self.MAX_GAP_SECONDS:
+            # two regular samples must always be inside the allowed gap, also with a long polling interval
+            max_gap = self.MAX_GAP_SECONDS
+            interval = self.coordinator.update_interval
+            if interval is not None:
+                max_gap = max(max_gap, 2 * interval.total_seconds())
+            if 0 < seconds <= max_gap:
                 self._energy_kwh += (self._last_power + power) / 2 * seconds / 3600 / 1000
         self._last_power = power
         self._last_ts = ts
@@ -376,9 +391,9 @@ class V2StatusSensor(CoordinatorEntity, SensorEntity):
     @property
     def extra_state_attributes(self):
         attrs = {"messages": self._texts()}
-        ts = (self.coordinator.data or {}).get("status_timestamp")
-        if ts:
-            attrs["timestamp"] = datetime.fromtimestamp(ts / 1000).isoformat()
+        ts = _ms_to_datetime((self.coordinator.data or {}).get("status_timestamp"))
+        if ts is not None:
+            attrs["timestamp"] = ts.isoformat()
         return attrs
 
 
@@ -425,6 +440,28 @@ class BaseDeviceSensor(CoordinatorEntity, SensorEntity):
             manufacturer="Maxxisun",
             model=f"{self._device_id}".upper(),
         )
+
+
+class LastUpdateSensor(BaseDeviceSensor):
+    """Time of the last data sample.
+
+    Replaces the former "last_update" attribute of every sensor: an attribute that changes on
+    every poll makes the recorder store a new row per sensor and poll, even for unchanged values.
+    """
+
+    def __init__(self, coordinator, device_id):
+        super().__init__(
+            coordinator,
+            "last_update",
+            "last_update",
+            device_id,
+            deviceClass=SensorDeviceClass.TIMESTAMP,
+        )
+        self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    @property
+    def native_value(self):
+        return _ms_to_datetime((self.coordinator.data or {}).get("date"))
 
 
 class DeviceValueSensor(BaseDeviceSensor):
@@ -482,14 +519,6 @@ class DeviceValueSensor(BaseDeviceSensor):
         elif d == 100:
             return "mdi:battery"
         return "mdi:battery-" + str(d)
-
-    @property
-    def extra_state_attributes(self):
-        data = self.coordinator.data or {}
-        ts = data.get("date")
-        if ts:
-            return {"last_update": datetime.fromtimestamp(ts / 1000).isoformat()}
-        return {}
 
 
 class DeviceCalcedValueSensor(BaseDeviceSensor):
@@ -570,14 +599,6 @@ class DeviceCalcedValueSensor(BaseDeviceSensor):
             return "mdi:battery-" + str(d)
         return self._attr_icon
 
-    @property
-    def extra_state_attributes(self):
-        data = self.coordinator.data or {}
-        ts = data.get("date")
-        if ts:
-            return {"last_update": datetime.fromtimestamp(ts / 1000).isoformat()}
-        return {}
-
 
 class DeviceArraySensor(BaseDeviceSensor):
     """Sensor für Werte in Arrays (Converter / Battery)."""
@@ -632,14 +653,6 @@ class DeviceArraySensor(BaseDeviceSensor):
         elif d == 100:
             return "mdi:battery"
         return "mdi:battery-" + str(d)
-
-    @property
-    def extra_state_attributes(self):
-        data = self.coordinator.data or {}
-        ts = data.get("date")
-        if ts:
-            return {"last_update": datetime.fromtimestamp(ts / 1000).isoformat()}
-        return {}
 
 
 class DeviceConfigDiagnosticSensor(CoordinatorEntity, SensorEntity):

@@ -1,7 +1,6 @@
 import logging
 from typing import Optional
 
-import aiohttp
 from homeassistant.components.select import SelectEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -38,7 +37,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     # coordinator is created and refreshed in __init__.async_setup_entry
     coordinator: APICoordinator = data["coordinator"]
 
-    device_id = coordinator.data.get("deviceId", "unknown") if coordinator.data else "unknown"
+    device_id = (coordinator.data or {}).get("deviceId") or entry.data.get("ccu") or "unknown"
 
     entities: list[SelectEntity] = []
     for field, (translation_key, _unit, icon, is_writable, options) in CONTROL_SELECT_MAP.items():
@@ -138,8 +137,6 @@ class DeviceConfigSelect(CoordinatorEntity, SelectEntity):
             return
 
         value = self._value_by_label[option]
-        try:
-            await self.coordinator.async_set_config_field(self._field, value)
-            self.async_write_ha_state()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.error("Failed updating %s: %s", self._field, err)
+        # errors are raised by the coordinator as HomeAssistantError and shown in the UI
+        await self.coordinator.async_set_config_field(self._field, value)
+        self.async_write_ha_state()

@@ -13,6 +13,7 @@ from .api_v2 import (
     ERR_OK,
     MaxxiApiError,
     MaxxiApiV2,
+    find_device,
 )
 from .const import (
     API_BASE_URL,
@@ -24,6 +25,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
 )
+from .coordinator import REQUEST_TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,6 +97,7 @@ class RestConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     json={"email": user_input["email"], "ccu": user_input["ccu"]},
                     headers=headers,
                     ssl=ssL,
+                    timeout=REQUEST_TIMEOUT,
                 ) as resp:
                     if resp.status not in (200, 202):
                         return self.async_show_form(
@@ -110,7 +113,7 @@ class RestConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                             data_schema=DATA_SCHEMA,
                             errors={"base": "no_token"},
                         )
-            except aiohttp.ClientError:
+            except (aiohttp.ClientError, TimeoutError):
                 return self.async_show_form(
                     step_id="v1",
                     data_schema=DATA_SCHEMA,
@@ -151,6 +154,11 @@ class RestConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self.async_step_v2_confirm()
                 errors["base"] = "user_not_found" if code == ERR_NOT_FOUND else "auth_failed"
 
+        if errors and self._reauth_entry is not None:
+            # Re-authentication must stay on the account of the entry: show the error on the
+            # re-auth dialog (retry) instead of the setup form with an editable email address.
+            return self._show_reauth_form(errors)
+
         return self.async_show_form(
             step_id="v2",
             data_schema=self.add_suggested_values_to_schema(DATA_SCHEMA_V2, self._v2_input or user_input or {}),
@@ -186,6 +194,11 @@ class RestConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         if d.get("type") == 2 or str(d.get("name", "")).lower().startswith("ccu2-")
                     ]
                     if self._reauth_entry is not None:
+                        # Never store a token that does not belong to the account of this device.
+                        # (If the device list could not be read, the check is skipped.)
+                        device_name = self._reauth_entry.data.get(CONF_DEVICE_NAME)
+                        if user.get("devices") and find_device(user, device_name) is None:
+                            return self.async_abort(reason="reauth_device_not_found")
                         return self.async_update_reload_and_abort(
                             self._reauth_entry,
                             data={**self._reauth_entry.data, "token": self._v2_token},
@@ -240,12 +253,16 @@ class RestConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="reauth_not_supported")
         return await self.async_step_reauth_confirm()
 
+    def _show_reauth_form(self, errors: dict[str, str] | None = None):
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            errors=errors,
+            description_placeholders={"email": self._reauth_entry.data.get("email", "")},
+        )
+
     async def async_step_reauth_confirm(self, user_input=None):
         if user_input is None:
-            return self.async_show_form(
-                step_id="reauth_confirm",
-                description_placeholders={"email": self._reauth_entry.data.get("email", "")},
-            )
+            return self._show_reauth_form()
         data = self._reauth_entry.data
         return await self.async_step_v2(
             {

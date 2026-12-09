@@ -183,7 +183,9 @@ class MaxxiApiV2:
         data = await self.request("DATA", {"deviceName": device_name, "requestType": REQ_LIVE_BATTERIES, "v": 1})
         values = data.get("data")
         if isinstance(values, dict):  # cluster: {ccuId: [[...], ...]}
-            values = values.get(device_name) or next(iter(values.values()), [])
+            # only fall back to the first entry if this device is not listed at all;
+            # an empty list for this device must not be replaced by another CCU's batteries
+            values = values[device_name] if device_name in values else next(iter(values.values()), [])
         return [b for b in values if isinstance(b, list)] if isinstance(values, list) else []
 
     async def get_status(self, device_name: str) -> Any:

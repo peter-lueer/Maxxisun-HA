@@ -37,6 +37,7 @@ class FakeBackend:
     def __init__(self):
         self.calls = []
         self.device = dict(DEVICE)
+        self.extra_devices = []
         self.batteries = [
             [5222, 3864, 74, 0, 147, 52820, 643, "6.7.1"],
             [5376, 3763, 70, 0, 183, 52860, 307, "6.7.1"],
@@ -54,7 +55,7 @@ class FakeBackend:
             if body["code"] != "123456":
                 return {"error": 8}
             # real backend: no new token on CONFIRM, the LOGIN token becomes the session token
-            return {"error": 0, "confirmed": True, "user": {"devices": [self.device, V1_DEVICE]}}
+            return {"error": 0, "confirmed": True, "user": {"devices": [self.device, V1_DEVICE, *self.extra_devices]}}
         assert headers["token"] in ("session-token", "rotated-token")
         if cmd == "GET_USER":
             return {"error": 0, "token": "rotated-token", "user": {"devices": [self.device]}}
@@ -372,3 +373,112 @@ async def test_v2_batteries_added_later(hass: HomeAssistant, backend, freezer):
     assert hass.states.get("sensor.ccu2_abc123_battery_capacity_total").state == "10598.0"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def _start_v2_flow(hass: HomeAssistant):
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "v2"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"email": "a@b.de", "API_POLL_INTERVAL": 30, "ignoreSSL": False}
+    )
+    return await hass.config_entries.flow.async_configure(result["flow_id"], {"code": "123456", "clear_tokens": False})
+
+
+async def test_config_flow_v2_device_selection(hass: HomeAssistant, backend):
+    """With several CCUv2 devices in the account the user chooses one (CCUv1 devices are not offered)."""
+    backend.extra_devices = [{**DEVICE, "name": "ccu2-second"}]
+    result = await _start_v2_flow(hass)
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "v2_device"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"device_name": "ccu2-second"})
+    assert result["type"] == FlowResultType.CREATE_ENTRY
+    assert result["data"]["device_name"] == "ccu2-second"
+    assert result["result"].unique_id == "v2_ccu2-second"
+
+
+async def _setup_v2_entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="v2_ccu2-abc123", data=dict(V2_ENTRY_DATA))
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_reauth_v2(hass: HomeAssistant, backend):
+    """Re-authentication requests a new code and stores the new token in the existing entry."""
+    entry = await _setup_v2_entry(hass)
+    result = await entry.start_reauth_flow(hass)
+    assert result["step_id"] == "reauth_confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "v2_confirm"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "123456", "clear_tokens": False}
+    )
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    await hass.async_block_till_done()
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
+
+
+async def test_reauth_v2_other_account(hass: HomeAssistant, backend):
+    """A token of an account that does not contain the device is not stored."""
+    entry = await _setup_v2_entry(hass)
+    token = entry.data["token"]
+    backend.device = {**DEVICE, "name": "ccu2-other"}
+    result = await entry.start_reauth_flow(hass)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"code": "123456", "clear_tokens": False}
+    )
+    assert result["type"] == FlowResultType.ABORT
+    assert result["reason"] == "reauth_device_not_found"
+    assert entry.data["token"] == token
+
+
+async def test_reauth_v2_login_error_stays_in_reauth(hass: HomeAssistant, backend, monkeypatch):
+    """A failed code request shows the error on the re-auth dialog, not the setup form with an editable email."""
+    entry = await _setup_v2_entry(hass)
+    result = await entry.start_reauth_flow(hass)
+
+    handle = backend.handle
+    monkeypatch.setattr(
+        backend, "handle", lambda cmd, body, headers: {"error": 4} if cmd == "LOGIN" else handle(cmd, body, headers)
+    )
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] == FlowResultType.FORM
+    assert result["step_id"] == "reauth_confirm"
+    assert result["errors"] == {"base": "user_not_found"}
+
+
+async def test_v2_cluster_batteries_of_other_device_not_used(hass: HomeAssistant, backend):
+    """Cluster answer: an empty list for this device is not replaced by another CCU's batteries."""
+    backend.batteries = {"ccu2-abc123": [], "ccu2-other": backend.batteries}
+    await _setup_v2_entry(hass)
+    assert hass.states.get("sensor.ccu2_abc123_battery_1_soc") is None
+    assert hass.states.get("sensor.ccu2_abc123_battery_capacity_total") is None
+
+
+async def test_v2_last_update_sensor_instead_of_attribute(hass: HomeAssistant, backend):
+    """One diagnostic timestamp sensor; the other sensors have no attribute that changes on every poll."""
+    await _setup_v2_entry(hass)
+    assert hass.states.get("sensor.ccu2_abc123_last_update").attributes["device_class"] == "timestamp"
+    assert hass.states.get("sensor.ccu2_abc123_last_update").state not in ("unknown", "unavailable")
+    assert "last_update" not in hass.states.get("sensor.ccu2_abc123_pv_power").attributes
+    # status timestamp is timezone aware (UTC)
+    assert hass.states.get("sensor.ccu2_abc123_status").attributes["timestamp"].endswith("+00:00")
+
+
+async def test_battery_energy_with_long_poll_interval(hass: HomeAssistant, backend, freezer):
+    """With the maximum polling interval (600 s) two regular samples are still integrated."""
+    entry = MockConfigEntry(domain=DOMAIN, data={**V2_ENTRY_DATA, "API_POLL_INTERVAL": 600})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = hass.data[DOMAIN][entry.entry_id]["coordinator"]
+
+    freezer.tick(601)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    # battery 1 discharges constantly with 147 W
+    state = hass.states.get("sensor.ccu2_abc123_battery_1_discharge_energy")
+    assert float(state.state) == pytest.approx(147 * 601 / 3600 / 1000, abs=1e-6)

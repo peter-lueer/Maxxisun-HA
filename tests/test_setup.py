@@ -127,3 +127,49 @@ async def test_v1_write_relogin_on_401(hass: HomeAssistant, aioclient_mock):
     assert len(puts) == 1
     assert puts[0]["minSOC"] == 20 and puts[0]["maxSOC"] == 95 and puts[0]["deviceId"] == "maxxi-1"
     assert hass.states.get("number.maxxi_1_minimum_soc").state == "20"
+
+
+async def test_v1_entities_metadata(hass: HomeAssistant, aioclient_mock):
+    """Limits of the v1 numbers, statistics metadata of SoC and the last update sensor."""
+    aioclient_mock.get(
+        f"{API_BASE_URL}/api/device/last",
+        json={"deviceId": "maxxi-1", "SOC": 50, "wifiStrength": -60, "date": 1796670944153},
+    )
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/config", json={"minSOC": 10, "maxOutputPower": 600})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"email": "user@example.com", "ccu": "CCU-1", "token": "test-token", "API_POLL_INTERVAL": 30},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    min_soc = hass.states.get("number.maxxi_1_minimum_soc")
+    assert min_soc.attributes["min"] == 0 and min_soc.attributes["max"] == 100
+    assert hass.states.get("number.maxxi_1_micro_inverter_max_power").attributes["max"] == 1000
+
+    soc = hass.states.get("sensor.maxxi_1_state_of_charge")
+    assert soc.attributes["device_class"] == "battery"
+    assert soc.attributes["state_class"] == "measurement"
+    assert "last_update" not in soc.attributes
+    assert hass.states.get("sensor.maxxi_1_wi_fi_signal").attributes["device_class"] == "signal_strength"
+
+    last_update = hass.states.get("sensor.maxxi_1_last_update")
+    assert last_update.attributes["device_class"] == "timestamp"
+    assert last_update.state.startswith("2026-12-")
+
+
+async def test_v1_unusable_timestamp_and_missing_device_id(hass: HomeAssistant, aioclient_mock):
+    """A timestamp that is not a number does not break the sensors; without deviceId the CCU ID is used."""
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/last", json={"SOC": 50, "date": "n/a"})
+    aioclient_mock.get(f"{API_BASE_URL}/api/device/config", json={})
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"email": "user@example.com", "ccu": "maxxi-9", "token": "test-token", "API_POLL_INTERVAL": 30},
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.maxxi_9_state_of_charge").state == "50"
+    assert hass.states.get("sensor.maxxi_9_last_update").state == "unknown"

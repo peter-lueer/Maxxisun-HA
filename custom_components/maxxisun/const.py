@@ -34,8 +34,15 @@ LANG_DE: Final = "de"
 
 
 SENSOR_MAP = {
-    "SOC": ("state_of_charge", "%", "mdi:battery", False, None, None),
-    "wifiStrength": ("wifi_strength", "dBm", "mdi:wifi", False, None, None),
+    "SOC": ("state_of_charge", "%", "mdi:battery", False, SensorStateClass.MEASUREMENT, SensorDeviceClass.BATTERY),
+    "wifiStrength": (
+        "wifi_strength",
+        "dBm",
+        "mdi:wifi",
+        False,
+        SensorStateClass.MEASUREMENT,
+        SensorDeviceClass.SIGNAL_STRENGTH,
+    ),
     "Pccu": (
         "power_out",
         "W",
@@ -62,14 +69,15 @@ SENSOR_MAP = {
     ),
     "firmwareVersion": ("firmware_version", None, "mdi:information-outline", False, None, None),
 }
+# field -> (translation_key, unit, icon, writable, min, max)
 CONTROL_NUMBER_MAP = {
-    "numberOfBatteries": ("number_of_batteries", None, "mdi:battery-plus-outline", True),
-    "minSOC": ("min_soc", "%", "mdi:percent", True),
-    "maxSOC": ("max_soc", "%", "mdi:percent", True),
-    "maxOutputPower": ("max_output_power", "W", "mdi:power-plug-outline", True),
-    "baseLoad": ("base_load", "W", None, True),
-    "threshold": ("threshold", "W", None, True),
-    "offlineOutput": ("offline_output", "W", "mdi:power-plug-outline", True),
+    "numberOfBatteries": ("number_of_batteries", None, "mdi:battery-plus-outline", True, 0, 16),
+    "minSOC": ("min_soc", "%", "mdi:percent", True, 0, 100),
+    "maxSOC": ("max_soc", "%", "mdi:percent", True, 0, 100),
+    "maxOutputPower": ("max_output_power", "W", "mdi:power-plug-outline", True, 0, 1000),
+    "baseLoad": ("base_load", "W", None, True, 0, 1000),
+    "threshold": ("threshold", "W", None, True, 0, 1000),
+    "offlineOutput": ("offline_output", "W", "mdi:power-plug-outline", True, 0, 1000),
 }
 CONTROL_SELECT_MAP = {
     "powerMeter": (

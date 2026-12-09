@@ -1,5 +1,42 @@
 # Changelog
 
+## [2.0.5] - unreleased
+
+### Changed
+- The `last_update` attribute of the sensors was removed. It changed on every poll, so the recorder stored a new
+  row for every sensor on every poll even when the value itself was unchanged. The time is now available as one
+  diagnostic sensor "Last Update" per device. Templates or automations that read the attribute must be switched
+  to the new sensor.
+- CCUv1: number entities have limits per setting instead of 0-1000 for all of them: min / max SoC 0-100 %,
+  number of batteries 0-16. The power settings keep 0-1000 W.
+
+### Features
+- CCUv1: state of charge and Wi-Fi signal have a device class and state class, so they get long-term statistics.
+- Documentation: setup and login guide in English ([docs/setup.md](docs/setup.md)) and German
+  ([docs/einrichtung.md](docs/einrichtung.md)).
+
+### Fixes
+- Timestamps from the backend are converted timezone aware (UTC), and a timestamp that is not a number no longer
+  breaks the state update of a sensor.
+- CCUv2: battery energy sensors also integrate with a polling interval of 600 s (the gap limit of 600 s was
+  exceeded by every regular sample before, so the value stayed at 0).
+- CCUv2: re-authentication stays on the account of the entry. A failed code request is shown on the re-auth
+  dialog instead of the setup form with an editable e-mail address, and a token of an account that does not
+  contain the device is not stored.
+- CCUv2: in a cluster an empty battery list of the device is no longer replaced by the batteries of another CCU.
+- CCUv1: all requests have a timeout of 30 s (the default was 5 minutes); a timeout during setup is reported as
+  "Cannot connect".
+- CCUv1: if the backend does not report a device ID, the CCU ID of the entry is used instead of "unknown"
+  (which collided when several CCUs were set up).
+- Number and select entities no longer swallow errors that can no longer occur there; errors while changing a
+  setting are shown in the UI.
+
+### Maintenance
+- Release workflow: `softprops/action-gh-release` updated from v1 to v2.
+- Tests for re-authentication (success, other account, failed code request), device selection with several
+  CCUv2 devices, cluster battery answers, the last update sensor, v1 entity metadata and the battery energy
+  with a long polling interval.
+
 ## [2.0.4] - unreleased
 
 ### Fixes

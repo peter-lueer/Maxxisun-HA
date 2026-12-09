@@ -1,7 +1,6 @@
 import logging
 from typing import Optional
 
-import aiohttp
 from homeassistant.components.number import NumberEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -50,10 +49,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
     # coordinator is created and refreshed in __init__.async_setup_entry
     coordinator: APICoordinator = data["coordinator"]
 
-    device_id = coordinator.data.get("deviceId", "unknown") if coordinator.data else "unknown"
+    device_id = (coordinator.data or {}).get("deviceId") or entry.data.get("ccu") or "unknown"
     entities = []
 
-    for field, (translation_key, unit, icon, is_writable) in CONTROL_NUMBER_MAP.items():
+    for field, (translation_key, unit, icon, is_writable, min_value, max_value) in CONTROL_NUMBER_MAP.items():
         _LOGGER.debug("Create ControlNumber %s", field)
         entities.append(
             DeviceConfigNumber(
@@ -64,6 +63,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
                 unit=unit,
                 icon=icon,
                 read_only=not is_writable,
+                min_value=min_value,
+                max_value=max_value,
             )
         )
 
@@ -95,7 +96,6 @@ class DeviceConfigNumber(CoordinatorEntity, NumberEntity):
         self._attr_icon = icon or "mdi:numeric"
         self._attr_entity_category = EntityCategory.CONFIG
         self._attr_native_unit_of_measurement = unit
-        # Reasonable bounds for numeric inputs (0-100 for percentages, 0-1000 for W, etc.)
         self._attr_native_min_value = min_value
         self._attr_native_max_value = max_value
         self._attr_native_step = 1
@@ -134,9 +134,6 @@ class DeviceConfigNumber(CoordinatorEntity, NumberEntity):
         if self._read_only:
             _LOGGER.warning("%s is read-only, ignoring set attempt", self._field)
             return
-        try:
-            await self.coordinator.async_set_config_field(self._field, int(round(value)))
-            # # await self.coordinator.async_get_config()  # refresh
-            self.async_write_ha_state()
-        except (aiohttp.ClientError, TimeoutError) as err:
-            _LOGGER.error("Failed updating %s: %s", self._field, err)
+        # errors are raised by the coordinator as HomeAssistantError and shown in the UI
+        await self.coordinator.async_set_config_field(self._field, int(round(value)))
+        self.async_write_ha_state()

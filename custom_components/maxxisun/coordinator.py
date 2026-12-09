@@ -9,6 +9,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .const import API_BASE_URL, CONTROL_NUMBER_MAP, CONTROL_SELECT_MAP, CONTROL_DIAGNOSTIC_MAP
 
+# The aiohttp default is 5 minutes, far longer than the polling interval.
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 
 
@@ -73,6 +76,7 @@ class APICoordinator(DataUpdateCoordinator):
                 json={"email": email, "ccu": ccu},
                 headers={"user-agent": USER_AGENT, "Accept": "application/json, text/plain, */*"},
                 ssl=self._ssl,
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 if resp.status not in (200, 202):
                     return False
@@ -145,7 +149,7 @@ class APICoordinator(DataUpdateCoordinator):
         try:
             # Fetch device telemetry
             url_device = f"{API_BASE_URL}/api/device/last"
-            async with self._session.get(url_device, headers=headers, ssl=self._ssl) as resp:
+            async with self._session.get(url_device, headers=headers, ssl=self._ssl, timeout=REQUEST_TIMEOUT) as resp:
                 if resp.status in (401, 403):
                     raise AuthExpired
                 if resp.status not in (200, 202):
@@ -155,7 +159,7 @@ class APICoordinator(DataUpdateCoordinator):
 
             # Fetch device config (for number entities)
             url_config = f"{API_BASE_URL}/api/device/config"
-            async with self._session.get(url_config, headers=headers, ssl=self._ssl) as resp:
+            async with self._session.get(url_config, headers=headers, ssl=self._ssl, timeout=REQUEST_TIMEOUT) as resp:
                 if resp.status not in (200, 202):
                     _LOGGER.warning("Config fetch failed with status %s", resp.status)
                 else:
@@ -200,7 +204,9 @@ class APICoordinator(DataUpdateCoordinator):
             merged["deviceId"] = device_id
 
         _LOGGER.debug("Updating device config field %s=%s with merged payload", field, value)
-        async with self._session.put(url, headers=self._headers(with_body=True), json=merged, ssl=self._ssl) as resp:
+        async with self._session.put(
+            url, headers=self._headers(with_body=True), json=merged, ssl=self._ssl, timeout=REQUEST_TIMEOUT
+        ) as resp:
             if resp.status in (401, 403):
                 raise AuthExpired
             if resp.status not in (200, 202):
@@ -212,7 +218,9 @@ class APICoordinator(DataUpdateCoordinator):
     async def _async_load_config(self):
         """Fetch the current config; keep the cached one if the backend returns nothing usable."""
         url_config = f"{API_BASE_URL}/api/device/config"
-        async with self._session.get(url_config, headers=self._headers(), ssl=self._ssl) as resp:
+        async with self._session.get(
+            url_config, headers=self._headers(), ssl=self._ssl, timeout=REQUEST_TIMEOUT
+        ) as resp:
             if resp.status in (401, 403):
                 raise AuthExpired
             if resp.status not in (200, 202):

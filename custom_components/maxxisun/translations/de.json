@@ -57,7 +57,8 @@
       "no_devices": "Keine Geräte im Konto gefunden",
       "already_configured": "Gerät ist bereits eingerichtet",
       "reauth_successful": "Erneute Anmeldung erfolgreich",
-      "reauth_not_supported": "Erneute Anmeldung wird nur für CCUv2 unterstützt"
+      "reauth_not_supported": "Erneute Anmeldung wird nur für CCUv2 unterstützt",
+      "reauth_device_not_found": "Das Gerät dieses Eintrags wurde im Konto nicht gefunden. Melde dich mit dem Konto an, zu dem das Gerät gehört."
     }
   },
   "entity": {
@@ -94,6 +95,9 @@
       },
       "battery_capacity_total": {
         "name": "Batteriekapazität"
+      },
+      "last_update": {
+        "name": "Letzte Aktualisierung"
       },
       "meter_ip": {
         "name": "Messgerät IP"

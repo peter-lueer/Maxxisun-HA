@@ -22,6 +22,9 @@ A custom integration for [Maxxisun-CCUs]. This implementation focuses on reading
 
 [![Set up a new integration in Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=maxxisun)
 
+Step-by-step guide with all dialogs, re-authentication and error messages:
+[docs/setup.md](docs/setup.md) (English) · [docs/einrichtung.md](docs/einrichtung.md) (Deutsch).
+
 ### CCUv1
 Enter the e-mail address and the CCU ID of your Maxxisun account. An expired token is renewed automatically.
 
